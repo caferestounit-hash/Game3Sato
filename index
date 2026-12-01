@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Ramen Pagi · Washoku Sato (Gamifikasi Karyawan)</title>
+<title>Puncak Makan Siang · Washoku Sato (Gamifikasi Karyawan)</title>
 <style>
 :root{--cr:#FDF6EC;--rd:#C8372D;--rd2:#9E2820;--mt:#6B8E6E;--mt2:#4F7052;--br:#5C4033;--ink:#3B2A20;--gd:#F2B544;--bt:#FFF1C9;--ln:#EADCC6}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -158,6 +158,9 @@ svg.ic{display:inline-block;vertical-align:-.2em;flex:none}
 .bre{transform-box:fill-box;transform-origin:50% 50%;animation:bre 3s ease-in-out infinite}@keyframes bre{50%{transform:scale(1.18)}}
 .chip{cursor:pointer}.chip:hover{filter:drop-shadow(0 0 6px #F2B544)}
 
+.game-reference{color:#8B2520;text-underline-offset:2px}
+.mission-status{margin:8px 0}
+.ttl .box{max-height:100%;overflow:auto}
 </style>
 </head>
 <body>
@@ -592,10 +595,12 @@ function hudInit3(){$('#clk').innerHTML=IC('clock',15)+'<span id="ct"></span>';
 /* ===== INTRO: nama (smart name EYD), lanjutan dari Game 1 bila ada ===== */
 function intro3(){$('#hud').classList.add('hide');scene('dining',[]);dropPanel();
  let prev={};try{prev=JSON.parse(localStorage.getItem('ws_shift_state_v1')||'{}')}catch(e){}
- const pn=prev.name||'';
+ const pn=prev?.name||'';
  const b=document.createElement('div');b.className='ttl';
  b.innerHTML=`<div id="mas" style="position:absolute;left:2%;bottom:0;height:96%;width:36%"></div><div class="box"><img src="${LOGO}" alt="Washoku Sato" style="height:50px;background:#fff;border-radius:10px;padding:2px"><h1>Puncak Makan Siang</h1>
  <p style="margin:0 0 6px;font-weight:800;font-size:.9rem">Tenang, Ramah &amp; Tepat Analisis<br><small>Gamifikasi Shift Leader · ±9 menit</small></p>
+ <p style="margin:0 0 6px;font-size:.75rem">${gameReference()}</p>
+ ${missionComplete ? '<p class="ins mission-status" role="status">Misi sudah selesai. Jika tersedia, pilih <b>Misi Selanjutnya</b> di LMS. Main ulang opsional.</p>' : ''}
  ${pn?`<p class="ins" style="margin:0 0 6px">Lanjutan dari Ramen Pagi, ${esc(prev.call||pn)}!</p>`:''}
  <label for="nm" style="font-weight:800;font-size:.82rem">Siapa nama Leader shift siang ini?</label><input id="nm" maxlength="32" autocomplete="off" autocapitalize="words" placeholder="Tulis nama lengkapmu" value="${esc(S.name||pn)}">
  <div style="display:flex;gap:8px;justify-content:center;align-items:center;font-size:.8rem;font-weight:800;margin:2px 0 8px">Gaya:
@@ -734,10 +739,12 @@ async function epilog3(){
  <div class="big">Skor Total ${sc}/100</div>
  <div class="rec">${LOG.map(([ok,t])=>`<div><span>${ok?'✓':'✗'}</span><span>${esc(t)}</span></div>`).join('')||'<div>Belum ada catatan.</div>'}</div>
  <p class="ins">${sc>=65?'Sakura petals! Kamu berhasil menjaga tim dan tamu tetap hangat.':'Coba cabang lain untuk respons yang berbeda.'}</p>
- <div class="ctr"><button class="bt g" id="again3">↻ Main Lagi</button></div>`);
+ <p class="ins mission-status" id="mission-status" role="status"></p>
+ <div class="ctr"><button class="bt" id="retry-scorm" type="button" hidden>Coba simpan lagi</button><button class="bt g" id="again3">↻ Main Lagi</button></div>`);
  if(sc>=65){confetti(30);sfx('win')}
  try{localStorage.setItem('ws_shift_state_v1',JSON.stringify({name:S.name,call:S.call,score:sc,label:'Puncak Makan Siang',mo:S.mo,sp:S.sp,cm:S.cm,tm:S.tm,ts:Date.now()}))}catch(e){}
- try{window.parent.postMessage("scoreBarFound","*")}catch(e){}try{window.top.postMessage("scoreBarFound","*")}catch(e){}
+ recordMissionCompletion();
+ $('#retry-scorm').onclick=recordMissionCompletion;
  $('#again3').onclick=()=>{sfx('tap');tr('Kembali ke awal…').then(intro3)}}
 
 /* ===== BABAK 3 (12.35): komplain sensitif (Mbak Nina) & kontrol preventif ===== */
@@ -819,13 +826,96 @@ async function gejalaAkar(){
  else{add('cm',-5);add('tm',-6);rec(false,'Solusi hanya menyasar gejala.');await talk([['B','Maaf, Kak… saya jadi makin gugup.',{ex:'sad',po:'s',r:'shk'}]])}
  hidePanel()}
 
+/* ===== SCORM 1.2 dan status penyelesaian ===== */
+const completionKey = 'washoku_sato_game3_completed_v1';
+const referenceURL = 'https://caferestounit-hash.github.io/Game3Sato/';
+const gameReference = () => `<a class="game-reference" href="${referenceURL}" target="_blank" rel="noopener noreferrer">Referensi game di GitHub Pages</a>`;
+let scormAPI = null;
+let scormActive = false;
+let missionComplete = false;
+let completionAnnounced = false;
+
+function findScormAPI(start) {
+ for (let frame = start, depth = 0; frame && depth < 32; depth++) {
+  try {
+   if (typeof frame.API?.LMSInitialize === 'function') return frame.API;
+   if (frame.parent === frame) break;
+   frame = frame.parent;
+  } catch { break; }
+ }
+ return null;
+}
+
+function scormCall(method, ...args) {
+ try { return scormAPI[method](...args); }
+ catch { return undefined; }
+}
+
+const scormOK = value => value === 'true' || value === true;
+const isComplete = status => status === 'passed' || status === 'completed';
+
+function connectScorm() {
+ if (scormActive) return true;
+ scormAPI = findScormAPI(window) || findScormAPI(window.opener);
+ scormActive = Boolean(scormAPI && scormOK(scormCall('LMSInitialize','')));
+ return scormActive;
+}
+
+function finishScorm() {
+ if (scormActive && scormOK(scormCall('LMSFinish',''))) scormActive = false;
+}
+
+function announceCompletion() {
+ if (completionAnnounced) return;
+ completionAnnounced = true;
+ if (window.parent !== window) window.parent.postMessage('scoreBarFound','*');
+ if (window.top !== window && window.top !== window.parent) window.top.postMessage('scoreBarFound','*');
+}
+
+function restoreMissionCompletion() {
+ if (connectScorm()) {
+  const previous = scormCall('LMSGetValue','cmi.core.lesson_status');
+  missionComplete = isComplete(previous);
+  if (!missionComplete && (previous === 'not attempted' || previous === '')) {
+   if (scormOK(scormCall('LMSSetValue','cmi.core.lesson_status','incomplete'))) scormCall('LMSCommit','');
+  }
+ } else if (!scormAPI) {
+  try { missionComplete = localStorage.getItem(completionKey) === 'true'; } catch {}
+ }
+}
+
+function recordMissionCompletion() {
+ let confirmed = missionComplete;
+ let storedLocally = false;
+ if (!confirmed && connectScorm()) {
+  confirmed = scormOK(scormCall('LMSSetValue','cmi.core.lesson_status','passed')) && scormOK(scormCall('LMSCommit',''));
+ } else if (!confirmed && !scormAPI) {
+  try { localStorage.setItem(completionKey,'true'); storedLocally = true; } catch {}
+  confirmed = true;
+ }
+ missionComplete = confirmed;
+ if (confirmed) finishScorm();
+ // Tetap kompatibel dengan LMS yang menerima sinyal dari iframe game.
+ if (confirmed) announceCompletion();
+ const text = $('#mission-status');
+ if (text) text.textContent = !confirmed
+  ? 'Permainan selesai. LMS belum mengonfirmasi penyimpanan misi. Coba simpan lagi.'
+  : scormAPI ? 'Misi selesai. Pilih Misi Selanjutnya di LMS.'
+  : storedLocally ? 'Misi selesai dan tersimpan di browser ini.' : 'Misi selesai.';
+ const retry = $('#retry-scorm');
+ if (retry) retry.hidden = confirmed;
+}
+
 /* ===== START ===== */
 $('#lg').src=LOGO;
 $('#cp').textContent='© Education and Training Department '+new Date().getFullYear();
 /* musik dimatikan saat halaman ditinggalkan/ditutup agar tidak berbunyi di latar belakang */
 window.addEventListener('pagehide',()=>{if(AC){setBgm(false);AC.suspend()}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC){setBgm(false)}});
+window.addEventListener('pagehide',event=>{if(!event.persisted)finishScorm()});
+restoreMissionCompletion();
 hudInit3();intro3();
+if(missionComplete)announceCompletion();
 </script>
 </body>
 </html>
